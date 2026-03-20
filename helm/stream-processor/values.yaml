@@ -1,0 +1,57 @@
+replicaCount: 3
+
+image:
+  repository: ghcr.io/chandrasekhar-genai/pulse-board/stream-processor
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+kafka:
+  brokers:    "localhost:9092"
+  groupId:    "pulseboard-stream-processor"
+  inputTopic: "metrics.raw"
+  aggTopic:   "metrics.aggregated"
+  alertTopic: "alerts.triggered"
+  dlqTopic:   "metrics.dead-letter"
+
+window:
+  sizeMs:   "60000"    # 1 minute
+  flushMs:  "10000"    # check every 10s
+
+anomaly:
+  historySize: "30"
+  zThreshold:  "3.0"
+  minSamples:  "5"
+
+resources:
+  requests:
+    memory: "512Mi"
+    cpu:    "250m"
+  limits:
+    memory: "1Gi"
+    cpu:    "500m"
+
+env:
+  LOG_LEVEL: "info"
+
+extraEnv: []
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+
+serviceAccount:
+  create: true
+  name: ""
+
+nodeSelector: {}
+tolerations: []
+
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: stream-processor
+          topologyKey: kubernetes.io/hostname

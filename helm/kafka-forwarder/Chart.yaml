@@ -1,0 +1,13 @@
+apiVersion: v2
+name: kafka-forwarder
+description: Prometheus remote_write receiver that forwards metrics to Kafka. Deploy one per AKS cluster.
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - pulseboard
+  - kafka
+  - prometheus
+  - metrics
+maintainers:
+  - name: PulseBoard Team

@@ -1,0 +1,88 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-stream-processor
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: stream-processor
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stream-processor
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stream-processor
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      {{- if .Values.serviceAccount.create }}
+      serviceAccountName: {{ .Release.Name }}-stream-processor
+      {{- end }}
+      containers:
+        - name: stream-processor
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: KAFKA_BROKERS
+              value: {{ .Values.kafka.brokers | quote }}
+            - name: KAFKA_GROUP_ID
+              value: {{ .Values.kafka.groupId | quote }}
+            - name: INPUT_TOPIC
+              value: {{ .Values.kafka.inputTopic | quote }}
+            - name: AGG_TOPIC
+              value: {{ .Values.kafka.aggTopic | quote }}
+            - name: ALERT_TOPIC
+              value: {{ .Values.kafka.alertTopic | quote }}
+            - name: DLQ_TOPIC
+              value: {{ .Values.kafka.dlqTopic | quote }}
+            - name: WINDOW_SIZE_MS
+              value: {{ .Values.window.sizeMs | quote }}
+            - name: WINDOW_FLUSH_MS
+              value: {{ .Values.window.flushMs | quote }}
+            - name: ANOMALY_HISTORY
+              value: {{ .Values.anomaly.historySize | quote }}
+            - name: ANOMALY_Z
+              value: {{ .Values.anomaly.zThreshold | quote }}
+            - name: ANOMALY_MIN
+              value: {{ .Values.anomaly.minSamples | quote }}
+            - name: LOG_LEVEL
+              value: {{ .Values.env.LOG_LEVEL | quote }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+{{- if .Values.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-stream-processor-pdb
+  namespace: {{ .Release.Namespace }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stream-processor
+      app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+---
+{{- if .Values.serviceAccount.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-stream-processor
+  namespace: {{ .Release.Namespace }}
+{{- end }}

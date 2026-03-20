@@ -1,0 +1,71 @@
+# kafka-forwarder/values.yaml
+# Override per cluster in your CI/CD pipeline
+
+replicaCount: 1
+
+image:
+  repository: ghcr.io/chandrasekhar-genai/pulse-board/kafka-forwarder
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+# REQUIRED — set per cluster deployment
+clusterId: "default-cluster"
+tenantId:  "default-tenant"
+
+kafka:
+  brokers: "localhost:9092"
+  topic:   "metrics.raw"
+  dlqTopic: "metrics.dead-letter"
+
+service:
+  type: ClusterIP
+  port: 9201
+
+ingress:
+  enabled: false
+
+resources:
+  requests:
+    memory: "64Mi"
+    cpu:    "50m"
+  limits:
+    memory: "256Mi"
+    cpu:    "200m"
+
+env:
+  LOG_LEVEL:  "info"
+  BATCH_SIZE: "200"
+  FLUSH_MS:   "1000"
+
+# Extra environment variables (e.g. for Azure EventHub SASL credentials)
+extraEnv: []
+# - name: KAFKA_SASL_USERNAME
+#   valueFrom:
+#     secretKeyRef:
+#       name: kafka-credentials
+#       key: username
+
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: 9201
+  initialDelaySeconds: 10
+  periodSeconds: 15
+
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: 9201
+  initialDelaySeconds: 5
+  periodSeconds: 10
+
+serviceAccount:
+  create: true
+  name: ""
+
+podAnnotations:
+  prometheus.io/scrape: "false"
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
