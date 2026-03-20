@@ -1,0 +1,111 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "dashboard-ui.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dashboard-ui.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "dashboard-ui.selectorLabels" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge:       1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- include "dashboard-ui.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/nginx-config: {{ include (print $.Template.BasePath "/nginx-configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      affinity:
+        {{- toYaml .Values.affinity | nindent 8 }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+
+      # Init container writes runtime env vars into a JS file
+      # served at /env-config.js — React reads window._env_ at startup
+      initContainers:
+        - name: env-config
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              cat > /env/env-config.js << EOF
+              window._env_ = {
+                REACT_APP_API_URL:    "${API_URL}",
+                REACT_APP_WS_URL:     "${WS_URL}",
+                REACT_APP_VERSION:    "{{ .Values.image.tag }}"
+              };
+              EOF
+              echo "env-config.js written."
+          env:
+            - name: API_URL
+              value: {{ .Values.api.url | quote }}
+            - name: WS_URL
+              value: {{ .Values.api.wsUrl | quote }}
+          volumeMounts:
+            - name: env-config
+              mountPath: /env
+
+      containers:
+        - name: dashboard-ui
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+
+          livenessProbe:
+            {{- toYaml .Values.livenessProbe | nindent 12 }}
+          readinessProbe:
+            {{- toYaml .Values.readinessProbe | nindent 12 }}
+
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+
+          volumeMounts:
+            - name: nginx-config
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+            - name: env-config
+              mountPath: /usr/share/nginx/html/env-config.js
+              subPath: env-config.js
+            # Nginx needs writable tmp dirs when running as non-root
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
+
+          securityContext:
+            runAsNonRoot:             true
+            runAsUser:                101   # nginx user
+            readOnlyRootFilesystem:   true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+
+      volumes:
+        - name: nginx-config
+          configMap:
+            name: {{ include "dashboard-ui.fullname" . }}-nginx
+        - name: env-config
+          emptyDir: {}
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}

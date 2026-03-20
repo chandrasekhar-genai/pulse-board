@@ -1,0 +1,101 @@
+# helm/dashboard-ui/values.yaml
+
+replicaCount: 2
+
+image:
+  repository: ghcr.io/chandrasekhar-genai/pulse-board/dashboard-ui
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+# ── API backend URL (injected at build or runtime via window._env_) ───────
+api:
+  url: "https://api.pulseboard.example.com"
+  wsUrl: "wss://api.pulseboard.example.com"
+
+# ── Service ───────────────────────────────────────────────────────────────
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+# ── Public Ingress ────────────────────────────────────────────────────────
+ingress:
+  enabled: true
+  className: "nginx"            # change to "azure/application-gateway" for AGIC
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect:        "true"
+    nginx.ingress.kubernetes.io/proxy-body-size:     "10m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout:  "60"
+    nginx.ingress.kubernetes.io/proxy-send-timeout:  "60"
+    # For Azure Application Gateway Ingress Controller uncomment below:
+    # kubernetes.io/ingress.class: azure/application-gateway
+    # appgw.ingress.kubernetes.io/ssl-redirect: "true"
+    # appgw.ingress.kubernetes.io/backend-protocol: "http"
+  host: "pulseboard.example.com"   # override with your domain
+  tls:
+    enabled: true
+    secretName: "pulseboard-tls"   # cert-manager or manually created secret
+
+# ── TLS cert-manager ──────────────────────────────────────────────────────
+certManager:
+  enabled: false                 # set true to auto-issue via cert-manager
+  issuerName: "letsencrypt-prod"
+  issuerKind: "ClusterIssuer"
+
+# ── Nginx config ──────────────────────────────────────────────────────────
+nginx:
+  workerProcesses:     "auto"
+  workerConnections:   1024
+  keepaliveTimeout:    65
+  clientMaxBodySize:   "10m"
+  gzipEnabled:         true
+  cacheControlMaxAge:  "1y"    # for static assets with content hash
+
+# ── Resources ─────────────────────────────────────────────────────────────
+resources:
+  requests:
+    memory: "64Mi"
+    cpu:    "50m"
+  limits:
+    memory: "256Mi"
+    cpu:    "200m"
+
+# ── HPA ───────────────────────────────────────────────────────────────────
+autoscaling:
+  enabled:                        true
+  minReplicas:                    2
+  maxReplicas:                    10
+  targetCPUUtilizationPercentage: 70
+
+# ── Health checks ─────────────────────────────────────────────────────────
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: 8080
+  initialDelaySeconds: 10
+  periodSeconds:       15
+
+readinessProbe:
+  httpGet:
+    path: /healthz
+    port: 8080
+  initialDelaySeconds: 5
+  periodSeconds:       10
+
+serviceAccount:
+  create: false
+
+podAnnotations: {}
+nodeSelector:   {}
+tolerations:    []
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key:      app.kubernetes.io/name
+                operator: In
+                values:   [dashboard-ui]
+          topologyKey: kubernetes.io/hostname

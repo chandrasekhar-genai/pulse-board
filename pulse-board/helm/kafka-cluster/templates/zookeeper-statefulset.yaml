@@ -1,0 +1,106 @@
+{{/* helm/kafka-cluster/templates/zookeeper-statefulset.yaml */}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "kafka-cluster.fullname" . }}-zookeeper
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kafka-cluster.labels" . | nindent 4 }}
+    app.kubernetes.io/component: zookeeper
+spec:
+  serviceName: {{ include "kafka-cluster.fullname" . }}-zookeeper-headless
+  replicas: {{ .Values.zookeeper.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "kafka-cluster.name" . }}
+      app.kubernetes.io/component: zookeeper
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "kafka-cluster.name" . }}
+        app.kubernetes.io/component: zookeeper
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchExpressions:
+                  - key: app.kubernetes.io/component
+                    operator: In
+                    values: [zookeeper]
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: zookeeper
+          image: "{{ .Values.zookeeper.image.repository }}:{{ .Values.zookeeper.image.tag }}"
+          imagePullPolicy: {{ .Values.zookeeper.image.pullPolicy }}
+          ports:
+            - name: client
+              containerPort: 2181
+            - name: follower
+              containerPort: 2888
+            - name: election
+              containerPort: 3888
+          env:
+            - name: ZOOKEEPER_CLIENT_PORT
+              value: "2181"
+            - name: ZOOKEEPER_TICK_TIME
+              value: "{{ .Values.zookeeper.env.ZOOKEEPER_TICK_TIME }}"
+            - name: ZOOKEEPER_INIT_LIMIT
+              value: "{{ .Values.zookeeper.env.ZOOKEEPER_INIT_LIMIT }}"
+            - name: ZOOKEEPER_SYNC_LIMIT
+              value: "{{ .Values.zookeeper.env.ZOOKEEPER_SYNC_LIMIT }}"
+            - name: ZOOKEEPER_MAX_CLIENT_CNXNS
+              value: "{{ .Values.zookeeper.env.ZOOKEEPER_MAX_CLIENT_CNXNS }}"
+            - name: ZOOKEEPER_SERVER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: ZOOKEEPER_DATA_DIR
+              value: /var/lib/zookeeper/data
+            - name: ZOOKEEPER_LOG_DIR
+              value: /var/lib/zookeeper/log
+            - name: ZOOKEEPER_SERVERS
+              value: >-
+                {{- $name := include "kafka-cluster.fullname" . -}}
+                {{- $ns   := .Release.Namespace -}}
+                {{- range $i := until (int .Values.zookeeper.replicaCount) -}}
+                {{- printf "%s-zookeeper-%d.%s-zookeeper-headless.%s.svc.cluster.local:2888:3888 " $name $i $name $ns -}}
+                {{- end }}
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "echo ruok | nc localhost 2181 | grep imok"]
+            initialDelaySeconds: 20
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "echo ruok | nc localhost 2181 | grep imok"]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.zookeeper.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/zookeeper/data
+            - name: log
+              mountPath: /var/lib/zookeeper/log
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.zookeeper.storage.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.zookeeper.storage.dataSize }}
+    - metadata:
+        name: log
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.zookeeper.storage.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.zookeeper.storage.logSize }}

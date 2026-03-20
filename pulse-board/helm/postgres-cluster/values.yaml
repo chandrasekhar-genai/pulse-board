@@ -1,0 +1,147 @@
+# helm/postgres-cluster/values.yaml
+# Primary writer + read replica + PgBouncer + migration job
+
+image:
+  repository: timescale/timescaledb-ha
+  tag: "pg15-latest"
+  pullPolicy: IfNotPresent
+
+# ── Credentials (use existingSecret in production) ────────────────────────
+auth:
+  database:       "pulseboard"
+  username:       "pulseboard_app"
+  password:       "changeme"          # override via --set or existingSecret
+  replicationUser: "replicator"
+  replicationPassword: "repl_changeme"
+  existingSecret: ""                  # if set, uses secret instead of above values
+  secretKeys:
+    adminPassword:       "postgres-password"
+    userPassword:        "password"
+    replicationPassword: "replication-password"
+
+# ── Primary (writer) ──────────────────────────────────────────────────────
+primary:
+  storage:
+    size:         100Gi
+    storageClass: "managed-premium"
+
+  resources:
+    requests:
+      memory: "2Gi"
+      cpu:    "500m"
+    limits:
+      memory: "4Gi"
+      cpu:    "2000m"
+
+  postgresql:
+    maxConnections:         200
+    sharedBuffers:          "1GB"
+    effectiveCacheSize:     "3GB"
+    maintenanceWorkMem:     "256MB"
+    checkpointCompletionTarget: "0.9"
+    walBuffers:             "64MB"
+    defaultStatisticsTarget: 100
+    randomPageCost:         "1.1"
+    effectiveIosConcurrency: 200
+    workMem:                "10MB"
+    minWalSize:             "1GB"
+    maxWalSize:             "4GB"
+    maxWorkerProcesses:     4
+    maxParallelWorkersPerGather: 2
+    maxParallelWorkers:     4
+    walLevel:               "replica"
+    maxWalSenders:          5
+    maxReplicationSlots:    5
+    hotStandby:             "on"
+    logMinDurationStatement: 1000   # log queries > 1s
+
+  service:
+    type: ClusterIP
+    port: 5432
+
+  podAnnotations: {}
+
+# ── Read replica ──────────────────────────────────────────────────────────
+replica:
+  replicaCount: 1
+
+  storage:
+    size:         100Gi
+    storageClass: "managed-premium"
+
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu:    "250m"
+    limits:
+      memory: "2Gi"
+      cpu:    "1000m"
+
+  service:
+    type: ClusterIP
+    port: 5432
+
+  podAnnotations: {}
+
+# ── PgBouncer connection pooler ───────────────────────────────────────────
+pgbouncer:
+  enabled: true
+  replicaCount: 2
+
+  image:
+    repository: bitnami/pgbouncer
+    tag: "1.21.0"
+    pullPolicy: IfNotPresent
+
+  poolMode:      "transaction"   # transaction | session | statement
+  maxClientConn: 1000
+  defaultPoolSize: 25
+  minPoolSize:   5
+  reservePoolSize: 5
+  reservePoolTimeout: 5
+
+  service:
+    type: ClusterIP
+    port: 5432           # apps connect here — pooler handles the rest
+
+  resources:
+    requests:
+      memory: "64Mi"
+      cpu:    "50m"
+    limits:
+      memory: "256Mi"
+      cpu:    "200m"
+
+# ── Migration job ─────────────────────────────────────────────────────────
+migrations:
+  enabled: true
+  image:
+    repository: postgres
+    tag: "15-alpine"
+    pullPolicy: IfNotPresent
+  migrationsConfigMap: "pulseboard-migrations"   # holds SQL files
+
+# ── Persistent volume backup annotations (Velero) ────────────────────────
+backup:
+  veleroAnnotations:
+    backup.velero.io/backup-volumes: "data"
+
+# ── Pod disruption budget ─────────────────────────────────────────────────
+podDisruptionBudget:
+  enabled:      true
+  minAvailable: 1
+
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [postgres-primary, postgres-replica]
+          topologyKey: kubernetes.io/hostname
+
+nodeSelector: {}
+tolerations:  []

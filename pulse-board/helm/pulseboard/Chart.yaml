@@ -1,0 +1,46 @@
+apiVersion: v2
+name: pulseboard
+description: >
+  Umbrella Helm chart that installs the complete PulseBoard platform:
+  Kafka cluster, PostgreSQL cluster, all pipeline services, and the
+  React dashboard UI in a single helm install command.
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - pulseboard
+  - kafka
+  - postgres
+  - metrics
+  - analytics
+maintainers:
+  - name: PulseBoard Team
+dependencies:
+  - name:      kafka-cluster
+    version:   "1.0.0"
+    repository: "file://../kafka-cluster"
+    condition:  kafka.enabled
+  - name:      postgres-cluster
+    version:   "1.0.0"
+    repository: "file://../postgres-cluster"
+    condition:  postgres.enabled
+  - name:      kafka-forwarder
+    version:   "1.0.0"
+    repository: "file://../kafka-forwarder"
+    condition:  kafkaForwarder.enabled
+  - name:      stream-processor
+    version:   "1.0.0"
+    repository: "file://../stream-processor"
+    condition:  streamProcessor.enabled
+  - name:      metrics-sink
+    version:   "1.0.0"
+    repository: "file://../metrics-sink"
+    condition:  metricsSink.enabled
+  - name:      alert-sink
+    version:   "1.0.0"
+    repository: "file://../alert-sink"
+    condition:  alertSink.enabled
+  - name:      dashboard-ui
+    version:   "1.0.0"
+    repository: "file://../dashboard-ui"
+    condition:  dashboardUi.enabled

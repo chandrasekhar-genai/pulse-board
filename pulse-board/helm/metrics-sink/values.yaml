@@ -1,0 +1,49 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/chandrasekhar-genai/pulse-board/metrics-sink
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+kafka:
+  brokers:  "localhost:9092"
+  groupId:  "pulseboard-metrics-sink"
+  topic:    "metrics.raw"
+  dlqTopic: "metrics.dead-letter"
+
+postgres:
+  # Set via --set postgres.password=xxx or a sealed secret
+  host:     "localhost"
+  port:     "5432"
+  database: "pulseboard"
+  user:     "pulseboard_app"
+  password: "changeme"
+  # Or override the full URL:
+  # url: "postgresql://user:pass@host:5432/db"
+
+batch:
+  size:    "500"
+  flushMs: "2000"
+
+db:
+  poolMax: "20"
+
+resources:
+  requests:
+    memory: "256Mi"
+    cpu:    "100m"
+  limits:
+    memory: "512Mi"
+    cpu:    "300m"
+
+env:
+  LOG_LEVEL: "info"
+
+extraEnv: []
+
+serviceAccount:
+  create: true
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

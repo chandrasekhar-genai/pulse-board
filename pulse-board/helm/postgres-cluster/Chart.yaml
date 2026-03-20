@@ -1,0 +1,16 @@
+apiVersion: v2
+name: postgres-cluster
+description: >
+  PostgreSQL 15 + TimescaleDB primary/replica cluster with persistent storage.
+  Includes primary (writer), read replica, PgBouncer connection pooler,
+  and automated migration job.
+type: application
+version: 1.0.0
+appVersion: "15"
+keywords:
+  - pulseboard
+  - postgres
+  - timescaledb
+  - database
+maintainers:
+  - name: PulseBoard Team

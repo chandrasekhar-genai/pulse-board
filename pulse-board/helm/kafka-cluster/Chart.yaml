@@ -1,0 +1,15 @@
+apiVersion: v2
+name: kafka-cluster
+description: >
+  3-node Apache Kafka cluster with Zookeeper, persistent storage,
+  and all PulseBoard topics pre-created. Suitable for AKS production deployment.
+type: application
+version: 1.0.0
+appVersion: "7.5.0"
+keywords:
+  - pulseboard
+  - kafka
+  - zookeeper
+  - messaging
+maintainers:
+  - name: PulseBoard Team

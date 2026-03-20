@@ -1,0 +1,135 @@
+# helm/pulseboard/values.yaml
+# Single values file to configure the entire PulseBoard platform.
+# Override individual sub-chart values using the chart name as a prefix.
+
+# ── Global settings (shared across all sub-charts) ────────────────────────
+global:
+  imageRegistry: "ghcr.io/chandrasekhar-genai/pulse-board"
+  imagePullPolicy: IfNotPresent
+  tenantId: "org-koreai"
+
+  kafka:
+    # Internal bootstrap address after kafka-cluster chart deploys
+    brokers: "pulseboard-kafka-cluster-kafka:9092"
+
+  postgres:
+    host:     "pulseboard-postgres-cluster-pgbouncer"
+    port:     5432
+    database: "pulseboard"
+    username: "pulseboard_app"
+    # Reference the secret created by postgres-cluster chart
+    existingSecret: "pulseboard-postgres-cluster-credentials"
+    secretKey:      "password"
+
+# ── Enable / disable sub-charts ───────────────────────────────────────────
+kafka:
+  enabled: true
+
+postgres:
+  enabled: true
+
+kafkaForwarder:
+  enabled: true
+
+streamProcessor:
+  enabled: true
+
+metricsSink:
+  enabled: true
+
+alertSink:
+  enabled: true
+
+dashboardUi:
+  enabled: true
+
+# ── Sub-chart value overrides ─────────────────────────────────────────────
+
+# Kafka cluster — 3 brokers, 50Gi each
+kafka-cluster:
+  kafka:
+    replicaCount: 3
+    storage:
+      size:         50Gi
+      storageClass: managed-premium
+  zookeeper:
+    replicaCount: 3
+
+# Postgres cluster — primary + 1 replica + pgbouncer
+postgres-cluster:
+  auth:
+    database: "pulseboard"
+    username: "pulseboard_app"
+    password: "changeme"          # OVERRIDE via --set or sealed secret
+  primary:
+    storage:
+      size:         100Gi
+      storageClass: managed-premium
+  replica:
+    replicaCount: 1
+    storage:
+      size:         100Gi
+      storageClass: managed-premium
+  pgbouncer:
+    enabled:      true
+    replicaCount: 2
+
+# Kafka forwarder — thin per-cluster agent
+kafka-forwarder:
+  replicaCount: 1
+  clusterId:    "platform-cluster"
+  kafka:
+    brokers: "pulseboard-kafka-cluster-kafka:9092"
+
+# Stream processor — 3 replicas for partition ownership
+stream-processor:
+  replicaCount: 3
+  kafka:
+    brokers:    "pulseboard-kafka-cluster-kafka:9092"
+    groupId:    "pulseboard-stream-processor"
+    inputTopic: "metrics.raw"
+    aggTopic:   "metrics.aggregated"
+    alertTopic: "alerts.triggered"
+    dlqTopic:   "metrics.dead-letter"
+
+# Metrics sink — 2 replicas, batched Postgres writer
+metrics-sink:
+  replicaCount: 2
+  kafka:
+    brokers:  "pulseboard-kafka-cluster-kafka:9092"
+    groupId:  "pulseboard-metrics-sink"
+    topic:    "metrics.raw"
+  postgres:
+    host:           "pulseboard-postgres-cluster-pgbouncer"
+    existingSecret: "pulseboard-postgres-cluster-credentials"
+    secretKey:      "password"
+
+# Alert sink — 1 replica, single-row alert writer
+alert-sink:
+  replicaCount: 1
+  kafka:
+    brokers:  "pulseboard-kafka-cluster-kafka:9092"
+    groupId:  "pulseboard-alerts-sink"
+    topic:    "alerts.triggered"
+  postgres:
+    host:           "pulseboard-postgres-cluster-pgbouncer"
+    existingSecret: "pulseboard-postgres-cluster-credentials"
+    secretKey:      "password"
+
+# React dashboard — 2 replicas, public ingress
+dashboard-ui:
+  replicaCount: 2
+  api:
+    url:   "https://api.pulseboard.example.com"    # OVERRIDE with real domain
+    wsUrl: "wss://api.pulseboard.example.com"
+  ingress:
+    enabled:   true
+    className: "nginx"
+    host:      "pulseboard.example.com"            # OVERRIDE with real domain
+    tls:
+      enabled:    true
+      secretName: "pulseboard-tls"
+  autoscaling:
+    enabled:     true
+    minReplicas: 2
+    maxReplicas: 10

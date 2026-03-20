@@ -1,0 +1,6 @@
+apiVersion: v2
+name: stream-processor
+description: Window aggregation and anomaly detection. Runs in the platform cluster.
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

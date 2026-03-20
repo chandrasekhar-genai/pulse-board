@@ -1,0 +1,121 @@
+# helm/kafka-cluster/values.yaml
+# 3-node Kafka cluster with Zookeeper and persistent storage
+
+# ── Zookeeper ────────────────────────────────────────────────────────────────
+zookeeper:
+  replicaCount: 3
+  image:
+    repository: confluentinc/cp-zookeeper
+    tag: "7.5.0"
+    pullPolicy: IfNotPresent
+
+  storage:
+    dataSize: 10Gi
+    logSize:  10Gi
+    storageClass: "managed-premium"   # Azure Premium SSD
+
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu:    "250m"
+    limits:
+      memory: "1Gi"
+      cpu:    "500m"
+
+  env:
+    ZOOKEEPER_TICK_TIME:        2000
+    ZOOKEEPER_INIT_LIMIT:       5
+    ZOOKEEPER_SYNC_LIMIT:       2
+    ZOOKEEPER_MAX_CLIENT_CNXNS: 60
+
+# ── Kafka brokers ─────────────────────────────────────────────────────────────
+kafka:
+  replicaCount: 3
+  image:
+    repository: confluentinc/cp-kafka
+    tag: "7.5.0"
+    pullPolicy: IfNotPresent
+
+  storage:
+    size:         50Gi
+    storageClass: "managed-premium"   # Azure Premium SSD
+
+  resources:
+    requests:
+      memory: "2Gi"
+      cpu:    "500m"
+    limits:
+      memory: "4Gi"
+      cpu:    "2000m"
+
+  # Kafka broker configuration
+  config:
+    autoCreateTopicsEnable:         "false"
+    defaultReplicationFactor:       3
+    minInsyncReplicas:               2
+    numPartitions:                   6
+    logRetentionHours:               168      # 7 days default
+    logSegmentBytes:                 1073741824
+    messageMaxBytes:                 1048576
+    compressionType:                 "lz4"
+    numNetworkThreads:               3
+    numIoThreads:                    8
+    socketSendBufferBytes:           102400
+    socketReceiveBufferBytes:        102400
+    socketRequestMaxBytes:           104857600
+    groupInitialRebalanceDelayMs:    0
+    transactionStateLogMinIsr:       2
+    transactionStateLogReplicationFactor: 3
+
+  jvmHeap: "-Xms1g -Xmx2g"
+
+  service:
+    type: ClusterIP
+    port: 9092
+
+# ── Topic init job ─────────────────────────────────────────────────────────
+topics:
+  - name:        "metrics.raw"
+    partitions:  24
+    replication: 3
+    config:
+      retention.ms:      "86400000"     # 24 hours
+      compression.type:  "lz4"
+      max.message.bytes: "1048576"
+
+  - name:        "metrics.aggregated"
+    partitions:  12
+    replication: 3
+    config:
+      retention.ms:      "604800000"    # 7 days
+
+  - name:        "alerts.triggered"
+    partitions:  6
+    replication: 3
+    config:
+      retention.ms:      "2592000000"   # 30 days
+
+  - name:        "metrics.dead-letter"
+    partitions:  6
+    replication: 3
+    config:
+      retention.ms:      "604800000"    # 7 days
+
+# ── Pod disruption budget ──────────────────────────────────────────────────
+podDisruptionBudget:
+  enabled:        true
+  minAvailable:   2
+
+# ── Anti-affinity — spread brokers across nodes ───────────────────────────
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - labelSelector:
+          matchExpressions:
+            - key:      app.kubernetes.io/component
+              operator: In
+              values:   [kafka-broker]
+        topologyKey: kubernetes.io/hostname
+
+nodeSelector: {}
+tolerations:  []

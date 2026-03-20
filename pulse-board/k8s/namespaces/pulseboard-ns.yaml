@@ -1,0 +1,32 @@
+# k8s/namespaces/pulseboard-ns.yaml
+# Apply before Helm install: kubectl apply -f k8s/namespaces/
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pulseboard
+  labels:
+    app.kubernetes.io/managed-by: helm
+    environment: production
+    team: platform
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: pulseboard-staging
+  labels:
+    app.kubernetes.io/managed-by: helm
+    environment: staging
+    team: platform
+
+---
+# Namespace for workload-cluster forwarders (deploy kafka-forwarder chart here)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    app.kubernetes.io/managed-by: helm
+    team: platform

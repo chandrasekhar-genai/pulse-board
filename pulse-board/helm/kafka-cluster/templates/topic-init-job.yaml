@@ -1,0 +1,50 @@
+{{/* One-time Job that creates all PulseBoard topics after brokers are ready */}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "kafka-cluster.fullname" . }}-topic-init
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kafka-cluster.labels" . | nindent 4 }}
+    app.kubernetes.io/component: topic-init
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: topic-init
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: topic-init
+          image: "{{ .Values.kafka.image.repository }}:{{ .Values.kafka.image.tag }}"
+          command:
+            - sh
+            - -c
+            - |
+              BOOTSTRAP="{{ include "kafka-cluster.fullname" . }}-kafka:{{ .Values.kafka.service.port }}"
+
+              # Wait until broker is available
+              until kafka-broker-api-versions --bootstrap-server $BOOTSTRAP > /dev/null 2>&1; do
+                echo "Waiting for Kafka broker at $BOOTSTRAP..."
+                sleep 5
+              done
+              echo "Broker ready. Creating topics..."
+
+              {{- range .Values.topics }}
+              kafka-topics --bootstrap-server $BOOTSTRAP \
+                --create --if-not-exists \
+                --topic {{ .name }} \
+                --partitions {{ .partitions }} \
+                --replication-factor {{ .replication }} \
+                {{- range $k, $v := .config }}
+                --config {{ $k }}={{ $v }} \
+                {{- end }}
+              && echo "Created: {{ .name }}" || echo "Already exists: {{ .name }}"
+              {{- end }}
+
+              echo "All topics processed."

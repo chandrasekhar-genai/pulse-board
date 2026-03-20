@@ -1,0 +1,73 @@
+name: Release — tag and publish Helm charts
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+env:
+  REGISTRY:     ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/pulse-board
+  HELM_VERSION: v3.14.0
+
+jobs:
+  release:
+    name: Tag release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Package Helm charts
+        run: |
+          mkdir -p .helm-packages
+          for chart in kafka-cluster postgres-cluster kafka-forwarder stream-processor metrics-sink alert-sink dashboard-ui pulseboard; do
+            helm package helm/$chart -d .helm-packages/
+          done
+          ls -la .helm-packages/
+
+      - name: Push Helm charts to GHCR OCI registry
+        run: |
+          for pkg in .helm-packages/*.tgz; do
+            helm push "$pkg" oci://${{ env.REGISTRY }}/${{ github.repository_owner }}/pulse-board/charts
+          done
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: .helm-packages/*.tgz
+          generate_release_notes: true
+          body: |
+            ## PulseBoard ${{ github.ref_name }}
+
+            ### Install with Helm
+
+            ```bash
+            helm upgrade --install pulseboard \
+              oci://ghcr.io/${{ github.repository_owner }}/pulse-board/charts/pulseboard \
+              --version ${{ github.ref_name }} \
+              --namespace pulseboard --create-namespace \
+              --set dashboard-ui.ingress.host=your-domain.com \
+              --set postgres-cluster.auth.password=your-password
+            ```
+
+            ### Docker images
+
+            All images tagged `${{ github.ref_name }}` and pushed to:
+            `ghcr.io/${{ github.repository_owner }}/pulse-board/`

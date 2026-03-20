@@ -1,0 +1,39 @@
+{{/* Headless service for broker-to-broker and client DNS */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kafka-cluster.fullname" . }}-kafka-headless
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kafka-cluster.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kafka-broker
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: kafka
+      port: 9092
+    - name: kafka-internal
+      port: 9093
+  selector:
+    app.kubernetes.io/name: {{ include "kafka-cluster.name" . }}
+    app.kubernetes.io/component: kafka-broker
+---
+{{/* ClusterIP service for application clients */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kafka-cluster.fullname" . }}-kafka
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kafka-cluster.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kafka-broker
+spec:
+  type: {{ .Values.kafka.service.type }}
+  ports:
+    - name: kafka
+      port: {{ .Values.kafka.service.port }}
+      targetPort: 9092
+  selector:
+    app.kubernetes.io/name: {{ include "kafka-cluster.name" . }}
+    app.kubernetes.io/component: kafka-broker

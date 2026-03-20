@@ -1,0 +1,92 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "dashboard-ui.fullname" . }}-nginx
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dashboard-ui.labels" . | nindent 4 }}
+data:
+  nginx.conf: |
+    user  nginx;
+    worker_processes  {{ .Values.nginx.workerProcesses }};
+    error_log  /var/log/nginx/error.log warn;
+    pid        /var/run/nginx.pid;
+
+    events {
+      worker_connections  {{ .Values.nginx.workerConnections }};
+      use                 epoll;
+      multi_accept        on;
+    }
+
+    http {
+      include       /etc/nginx/mime.types;
+      default_type  application/octet-stream;
+
+      log_format main '$remote_addr - $remote_user [$time_local] "$request" '
+                      '$status $body_bytes_sent "$http_referer" '
+                      '"$http_user_agent" "$http_x_forwarded_for"';
+
+      access_log  /var/log/nginx/access.log  main;
+
+      sendfile        on;
+      tcp_nopush      on;
+      tcp_nodelay     on;
+      keepalive_timeout  {{ .Values.nginx.keepaliveTimeout }};
+      client_max_body_size {{ .Values.nginx.clientMaxBodySize }};
+
+      {{- if .Values.nginx.gzipEnabled }}
+      gzip              on;
+      gzip_vary         on;
+      gzip_proxied      any;
+      gzip_comp_level   6;
+      gzip_types        text/plain text/css text/xml application/json
+                        application/javascript application/xml+rss
+                        application/atom+xml image/svg+xml;
+      {{- end }}
+
+      # Security headers
+      add_header X-Frame-Options           "SAMEORIGIN"         always;
+      add_header X-XSS-Protection          "1; mode=block"      always;
+      add_header X-Content-Type-Options    "nosniff"            always;
+      add_header Referrer-Policy           "strict-origin"      always;
+      add_header Permissions-Policy        "camera=(), microphone=(), geolocation=()" always;
+      add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+      server {
+        listen       8080;
+        server_name  _;
+        root         /usr/share/nginx/html;
+        index        index.html;
+
+        # Health check endpoint — no logs
+        location /healthz {
+          access_log  off;
+          return 200  '{"status":"ok"}';
+          add_header  Content-Type application/json;
+        }
+
+        # Runtime environment config injected by init container
+        location /env-config.js {
+          add_header Cache-Control "no-store, no-cache, must-revalidate";
+          try_files $uri =404;
+        }
+
+        # Static assets with content hash — long cache
+        location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff|woff2|ttf|eot)$ {
+          expires     {{ .Values.nginx.cacheControlMaxAge }};
+          add_header  Cache-Control "public, immutable";
+          try_files   $uri =404;
+        }
+
+        # SPA fallback — all routes serve index.html
+        location / {
+          try_files   $uri $uri/ /index.html;
+          add_header  Cache-Control "no-store, no-cache, must-revalidate";
+        }
+
+        # Block access to hidden files
+        location ~ /\. {
+          deny all;
+        }
+      }
+    }

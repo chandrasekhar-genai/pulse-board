@@ -1,0 +1,341 @@
+name: CI/CD — PulseBoard
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      service:
+        description: 'Service to deploy (all | kafka-forwarder | stream-processor | metrics-sink | alert-sink | dashboard-ui)'
+        required: false
+        default: 'all'
+      environment:
+        description: 'Target environment'
+        required: false
+        default: 'staging'
+        type: choice
+        options: [staging, production]
+
+env:
+  REGISTRY:     ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/pulse-board
+  HELM_VERSION: v3.14.0
+  NODE_VERSION: "20"
+
+jobs:
+  # ────────────────────────────────────────────────────────────────────────
+  # JOB 1 — detect which services changed
+  # ────────────────────────────────────────────────────────────────────────
+  detect-changes:
+    name: Detect changed services
+    runs-on: ubuntu-latest
+    outputs:
+      kafka-forwarder:   ${{ steps.changes.outputs.kafka-forwarder }}
+      stream-processor:  ${{ steps.changes.outputs.stream-processor }}
+      metrics-sink:      ${{ steps.changes.outputs.metrics-sink }}
+      alert-sink:        ${{ steps.changes.outputs.alert-sink }}
+      dashboard-ui:      ${{ steps.changes.outputs.dashboard-ui }}
+      db:                ${{ steps.changes.outputs.db }}
+      helm:              ${{ steps.changes.outputs.helm }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changes
+        id: changes
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            kafka-forwarder:
+              - 'services/kafka-forwarder/**'
+            stream-processor:
+              - 'services/stream-processor/**'
+            metrics-sink:
+              - 'services/metrics-sink/**'
+            alert-sink:
+              - 'services/alert-sink/**'
+            dashboard-ui:
+              - 'services/dashboard-ui/**'
+            db:
+              - 'db/**'
+            helm:
+              - 'helm/**'
+
+  # ────────────────────────────────────────────────────────────────────────
+  # JOB 2 — lint & test each service
+  # ────────────────────────────────────────────────────────────────────────
+  test:
+    name: Test — ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: kafka-forwarder
+            changed: ${{ needs.detect-changes.outputs.kafka-forwarder }}
+          - service: stream-processor
+            changed: ${{ needs.detect-changes.outputs.stream-processor }}
+          - service: metrics-sink
+            changed: ${{ needs.detect-changes.outputs.metrics-sink }}
+          - service: alert-sink
+            changed: ${{ needs.detect-changes.outputs.alert-sink }}
+          - service: dashboard-ui
+            changed: ${{ needs.detect-changes.outputs.dashboard-ui }}
+    if: ${{ matrix.changed == 'true' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: services/${{ matrix.service }}/package-lock.json
+
+      - name: Install dependencies
+        working-directory: services/${{ matrix.service }}
+        run: npm ci
+
+      - name: Lint
+        working-directory: services/${{ matrix.service }}
+        run: npm run lint --if-present
+
+      - name: Run tests
+        working-directory: services/${{ matrix.service }}
+        run: npm test --if-present -- --watchAll=false --passWithNoTests
+
+  # ────────────────────────────────────────────────────────────────────────
+  # JOB 3 — lint Helm charts
+  # ────────────────────────────────────────────────────────────────────────
+  helm-lint:
+    name: Helm lint
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: ${{ needs.detect-changes.outputs.helm == 'true' || github.event_name == 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Lint all charts
+        run: |
+          for chart in helm/*/; do
+            echo "--- Linting $chart ---"
+            helm lint "$chart" || exit 1
+          done
+
+      - name: Template test — kafka-cluster
+        run: helm template test-release helm/kafka-cluster --debug > /dev/null
+
+      - name: Template test — postgres-cluster
+        run: helm template test-release helm/postgres-cluster --debug > /dev/null
+
+      - name: Template test — dashboard-ui
+        run: helm template test-release helm/dashboard-ui --debug > /dev/null
+
+  # ────────────────────────────────────────────────────────────────────────
+  # JOB 4 — build and push Docker images
+  # ────────────────────────────────────────────────────────────────────────
+  build-push:
+    name: Build & push — ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    needs: [test, helm-lint]
+    if: |
+      always() &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped') &&
+      (needs.helm-lint.result == 'success' || needs.helm-lint.result == 'skipped') &&
+      github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - kafka-forwarder
+          - stream-processor
+          - metrics-sink
+          - alert-sink
+          - dashboard-ui
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_PREFIX }}/${{ matrix.service }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context:    services/${{ matrix.service }}
+          push:       true
+          tags:       ${{ steps.meta.outputs.tags }}
+          labels:     ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to:   type=gha,mode=max
+          build-args: |
+            BUILD_DATE=${{ github.event.head_commit.timestamp }}
+            GIT_SHA=${{ github.sha }}
+
+  # ────────────────────────────────────────────────────────────────────────
+  # JOB 5 — deploy to staging (on push to develop)
+  # ────────────────────────────────────────────────────────────────────────
+  deploy-staging:
+    name: Deploy — staging
+    runs-on: ubuntu-latest
+    needs: build-push
+    if: |
+      github.ref == 'refs/heads/develop' &&
+      github.event_name == 'push'
+    environment:
+      name: staging
+      url: https://staging.pulseboard.example.com
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Set up kubectl (AKS)
+        uses: azure/aks-set-context@v3
+        with:
+          resource-group:   ${{ secrets.AKS_RESOURCE_GROUP }}
+          cluster-name:     ${{ secrets.AKS_CLUSTER_NAME_STAGING }}
+          subscription-id:  ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        env:
+          AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Create namespace
+        run: |
+          kubectl create namespace pulseboard-staging --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Run DB migrations
+        run: |
+          kubectl create configmap pulseboard-sql-migrations \
+            --from-file=db/migrations/ \
+            --namespace pulseboard-staging \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Helm upgrade — staging
+        run: |
+          helm dependency update helm/pulseboard
+          helm upgrade --install pulseboard helm/pulseboard \
+            --namespace pulseboard-staging \
+            --create-namespace \
+            --values helm/pulseboard/values.yaml \
+            --set dashboard-ui.image.tag=sha-${{ github.sha }} \
+            --set kafka-forwarder.image.tag=sha-${{ github.sha }} \
+            --set stream-processor.image.tag=sha-${{ github.sha }} \
+            --set metrics-sink.image.tag=sha-${{ github.sha }} \
+            --set alert-sink.image.tag=sha-${{ github.sha }} \
+            --set dashboard-ui.ingress.host=staging.pulseboard.example.com \
+            --set postgres-cluster.auth.password=${{ secrets.POSTGRES_PASSWORD_STAGING }} \
+            --timeout 10m \
+            --wait \
+            --atomic
+
+      - name: Verify rollout
+        run: |
+          kubectl rollout status deployment/pulseboard-dashboard-ui -n pulseboard-staging --timeout=120s
+          kubectl rollout status deployment/pulseboard-stream-processor -n pulseboard-staging --timeout=120s
+          echo "Staging deploy complete: https://staging.pulseboard.example.com"
+
+  # ────────────────────────────────────────────────────────────────────────
+  # JOB 6 — deploy to production (on push to main)
+  # ────────────────────────────────────────────────────────────────────────
+  deploy-production:
+    name: Deploy — production
+    runs-on: ubuntu-latest
+    needs: build-push
+    if: |
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'push'
+    environment:
+      name: production
+      url: https://pulseboard.example.com
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: ${{ env.HELM_VERSION }}
+
+      - name: Set up kubectl (AKS production)
+        uses: azure/aks-set-context@v3
+        with:
+          resource-group:   ${{ secrets.AKS_RESOURCE_GROUP }}
+          cluster-name:     ${{ secrets.AKS_CLUSTER_NAME_PROD }}
+          subscription-id:  ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        env:
+          AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Create namespace
+        run: |
+          kubectl create namespace pulseboard --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Apply DB migrations configmap
+        run: |
+          kubectl create configmap pulseboard-sql-migrations \
+            --from-file=db/migrations/ \
+            --namespace pulseboard \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Helm upgrade — production
+        run: |
+          helm dependency update helm/pulseboard
+          helm upgrade --install pulseboard helm/pulseboard \
+            --namespace pulseboard \
+            --create-namespace \
+            --values helm/pulseboard/values.yaml \
+            --set dashboard-ui.image.tag=sha-${{ github.sha }} \
+            --set kafka-forwarder.image.tag=sha-${{ github.sha }} \
+            --set stream-processor.image.tag=sha-${{ github.sha }} \
+            --set metrics-sink.image.tag=sha-${{ github.sha }} \
+            --set alert-sink.image.tag=sha-${{ github.sha }} \
+            --set dashboard-ui.ingress.host=pulseboard.example.com \
+            --set postgres-cluster.auth.password=${{ secrets.POSTGRES_PASSWORD_PROD }} \
+            --timeout 15m \
+            --wait \
+            --atomic
+
+      - name: Verify rollout
+        run: |
+          kubectl rollout status deployment/pulseboard-dashboard-ui    -n pulseboard --timeout=180s
+          kubectl rollout status deployment/pulseboard-stream-processor -n pulseboard --timeout=180s
+          kubectl rollout status deployment/pulseboard-metrics-sink     -n pulseboard --timeout=180s
+          kubectl rollout status deployment/pulseboard-alert-sink       -n pulseboard --timeout=180s
+
+      - name: Post deploy summary
+        run: |
+          echo "## Production deploy complete" >> $GITHUB_STEP_SUMMARY
+          echo "- Image tag: sha-${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "- URL: https://pulseboard.example.com" >> $GITHUB_STEP_SUMMARY
+          echo "- Namespace: pulseboard" >> $GITHUB_STEP_SUMMARY
+          kubectl get pods -n pulseboard -o wide >> $GITHUB_STEP_SUMMARY || true

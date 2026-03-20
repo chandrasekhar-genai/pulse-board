@@ -1,0 +1,109 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "postgres-cluster.fullname" . }}-primary
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "postgres-cluster.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres-primary
+spec:
+  serviceName: {{ include "postgres-cluster.fullname" . }}-primary-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "postgres-cluster.name" . }}
+      app.kubernetes.io/component: postgres-primary
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "postgres-cluster.name" . }}
+        app.kubernetes.io/component: postgres-primary
+      annotations:
+        {{- with .Values.backup.veleroAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- with .Values.primary.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      affinity:
+        {{- toYaml .Values.affinity | nindent 8 }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: postgres
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: {{ .Values.auth.database | quote }}
+            - name: POSTGRES_USER
+              value: {{ .Values.auth.username | quote }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "postgres-cluster.secretName" . }}
+                  key: {{ .Values.auth.secretKeys.userPassword }}
+            - name: POSTGRES_REPLICATION_USER
+              value: {{ .Values.auth.replicationUser | quote }}
+            - name: POSTGRES_REPLICATION_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "postgres-cluster.secretName" . }}
+                  key: {{ .Values.auth.secretKeys.replicationPassword }}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          args:
+            - "-c" - "max_connections={{ .Values.primary.postgresql.maxConnections }}"
+            - "-c" - "shared_buffers={{ .Values.primary.postgresql.sharedBuffers }}"
+            - "-c" - "effective_cache_size={{ .Values.primary.postgresql.effectiveCacheSize }}"
+            - "-c" - "maintenance_work_mem={{ .Values.primary.postgresql.maintenanceWorkMem }}"
+            - "-c" - "checkpoint_completion_target={{ .Values.primary.postgresql.checkpointCompletionTarget }}"
+            - "-c" - "wal_buffers={{ .Values.primary.postgresql.walBuffers }}"
+            - "-c" - "default_statistics_target={{ .Values.primary.postgresql.defaultStatisticsTarget }}"
+            - "-c" - "work_mem={{ .Values.primary.postgresql.workMem }}"
+            - "-c" - "min_wal_size={{ .Values.primary.postgresql.minWalSize }}"
+            - "-c" - "max_wal_size={{ .Values.primary.postgresql.maxWalSize }}"
+            - "-c" - "wal_level={{ .Values.primary.postgresql.walLevel }}"
+            - "-c" - "max_wal_senders={{ .Values.primary.postgresql.maxWalSenders }}"
+            - "-c" - "max_replication_slots={{ .Values.primary.postgresql.maxReplicationSlots }}"
+            - "-c" - "hot_standby={{ .Values.primary.postgresql.hotStandby }}"
+            - "-c" - "log_min_duration_statement={{ .Values.primary.postgresql.logMinDurationStatement }}"
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", {{ .Values.auth.username | quote }}, "-d", {{ .Values.auth.database | quote }}]
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", {{ .Values.auth.username | quote }}, "-d", {{ .Values.auth.database | quote }}]
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.primary.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init-scripts
+              mountPath: /docker-entrypoint-initdb.d
+      volumes:
+        - name: init-scripts
+          configMap:
+            name: {{ include "postgres-cluster.fullname" . }}-init
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "postgres-cluster.labels" . | nindent 10 }}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.primary.storage.storageClass }}
+        resources:
+          requests:
+            storage: {{ .Values.primary.storage.size }}

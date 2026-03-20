@@ -1,0 +1,20 @@
+{
+  "name": "@pulseboard/stream-processor",
+  "version": "1.0.0",
+  "description": "Window aggregation and anomaly detection on metrics.raw",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev":   "nodemon src/index.js",
+    "test":  "jest --forceExit"
+  },
+  "dependencies": {
+    "kafkajs": "^2.2.4",
+    "pino":    "^8.17.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.3",
+    "jest":    "^29.7.0"
+  },
+  "engines": { "node": ">=20" }
+}

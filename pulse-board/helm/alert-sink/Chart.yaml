@@ -1,0 +1,6 @@
+apiVersion: v2
+name: alert-sink
+description: Kafka consumer that persists alerts to Postgres and dispatches email/Slack notifications.
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

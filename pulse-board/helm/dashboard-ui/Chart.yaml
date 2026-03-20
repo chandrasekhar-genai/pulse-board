@@ -1,0 +1,15 @@
+apiVersion: v2
+name: dashboard-ui
+description: >
+  PulseBoard React frontend dashboard with Nginx, public Ingress
+  (Azure Application Gateway / nginx-ingress), and TLS termination.
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - pulseboard
+  - dashboard
+  - react
+  - frontend
+maintainers:
+  - name: PulseBoard Team

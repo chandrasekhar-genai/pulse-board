@@ -1,0 +1,41 @@
+{{/* Headless service for Zookeeper pod-to-pod communication */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kafka-cluster.fullname" . }}-zookeeper-headless
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kafka-cluster.labels" . | nindent 4 }}
+    app.kubernetes.io/component: zookeeper
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: client
+      port: 2181
+    - name: follower
+      port: 2888
+    - name: election
+      port: 3888
+  selector:
+    app.kubernetes.io/name: {{ include "kafka-cluster.name" . }}
+    app.kubernetes.io/component: zookeeper
+---
+{{/* ClusterIP service for client connections */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kafka-cluster.fullname" . }}-zookeeper
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kafka-cluster.labels" . | nindent 4 }}
+    app.kubernetes.io/component: zookeeper
+spec:
+  type: ClusterIP
+  ports:
+    - name: client
+      port: 2181
+      targetPort: 2181
+  selector:
+    app.kubernetes.io/name: {{ include "kafka-cluster.name" . }}
+    app.kubernetes.io/component: zookeeper
